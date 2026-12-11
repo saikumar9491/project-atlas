@@ -92,3 +92,38 @@ For **Level 3 (Independent CV Task)**, use Python (recommended, e.g., OpenCV/Num
 | **Final Demonstration** | Live walkthrough, Level 3 live test & Q&A | Interactive review | 10 min |
 
 *(Other files: [`docs/ENGINEERING_LOG_TEMPLATE.md`](./docs/ENGINEERING_LOG_TEMPLATE.md), [`docs/REFERENCES.md`](./docs/REFERENCES.md), exported robot files in `assets/`.)*
+
+---
+
+## Candidate Engineering Q&A (Levels 1 & 2)
+
+### Level 1 — Pick-and-Place, Obstacles & Real-World Faults (`assessment/level-01/QUESTIONNAIRE.md`)
+
+1. **Language & Routing Approach:** Which language did you choose, and how does your controller dynamically plan collision-free 3D paths across `baseline`, `obstacle_barrier`, `obstacle_pillar_shifted`, and `obstacle_inner_block`?  
+   I chose **JavaScript** (`mode: "js-module"` in `candidate/atlas.config.json`) with `candidate/controller/missionController.js` and `candidate/strategies/pathPlanner.js`, so the same code runs in both the headless CLI/validator and the Three.js 3D browser viewer with zero IPC overhead. `planJointPath` first checks a direct swept joint-space segment (`baseline`), and when blocked builds a deterministic roadmap from corridor heights, base-centered polar sweeps, obstacle-clearance points read dynamically from `env.obstacles`, and a Halton fallback, running **Lazy A\*** + greedy shortcut smoothing.
+
+2. **Physical Limits & Swept Collisions:** Which simulator rule (3D coordinates, swept link/carried-box collision, IK branch selection, grasp range, or safe release height) mattered most when designing your controller?  
+   **Swept link and carried-box collision checking** paired with **IK branch compatibility** mattered most. Endpoints that look clear statically can sweep an arm link or the carried `0.07 × 0.07 × 0.08 m` Energy Module through a barrier or column during joint interpolation, so every segment is verified with `checkCollision({ fromJoints, toJoints })` and `solveIK(...).allSolutions` is filtered to branches supporting collision-free descent.
+
+3. **Fault & Uncertainty Recovery:** How did you diagnose and handle `GRIPPER_SLIP_FAULT` and bounded sensor uncertainty in `soak_test_fault`?  
+   In `soak_test_fault`, `closeGripper()` injects `GRIPPER_SLIP_FAULT` on attempt #1 (`holdingObjectId === null`, `graspQuality = 0.15`), which `graspWithRecovery` detects via return status and `inspectGripper()`, then calls `openGripper()`, refreshes `getObjectPose('EM-01')`, and retries cleanly up to 5 attempts. Under `±10 mm` XY sensor uncertainty, the controller approaches the measured pose directly without adding XY bias (inside the `32 mm` grasp radius) and compensates the live held-object-to-TCP offset at destination yaw before releasing `5 mm` above resting surface (`0.00 mm` placement error).
+
+4. **Custom Scenario & Verification:** What custom scenario did you add under `candidate/experiments/`, what obstacle layout could still break your solution, and name one detail you verified yourself instead of trusting an AI assistant on faith.  
+   I added [`candidate/experiments/custom_chicane_obstacle.json`](./candidate/experiments/custom_chicane_obstacle.json), a dual-obstacle S-chicane combining an inner `0.80 m` cylinder (`[0.36, -0.13, 0.40]`), an angled outer baffle (`[0.54, 0.08, 0.22]`), shifted stations, rotated `EM-01` (`yaw = -0.6`), `±10 mm` sensor noise, and a transient gripper slip fault (`PASS`, `0` collisions). A narrow horizontal tunnel requiring non-vertical wrist tilt or an obstacle directly over a station could still break top-down waypoint generation. I verified directly in `packages/simulation-engine/index.js` and `packages/collision-engine/index.js` that `getObjectPose(id)` returns the true held pose once `obj.held === true` and that platforms are trimmed by `4 mm` for collision checking.
+
+---
+
+### Level 2 — The Black Box & Efficiency Challenge (`assessment/level-02/QUESTIONNAIRE.md`)
+
+1. **Black Box Design:** What format/structure did you choose under `candidate/black-box/` (`handover.json`, `handover.md`, script, DB, etc.), and why?  
+   I built a dual-layer persistent Black Box under `candidate/black-box/`: a structured JSON knowledge base (`handover.json`), a concise briefing (`handover.md`), and an ES module API (`store.js` with `saveEntry`, `listEntries`, `queryEntries`, `exportHandover`) that persists to disk in Node.js and works in the Vite 3D dashboard via JSON bundling + `localStorage`. Separating `verifiedFacts` from `outdatedOrContradictedClaims` with explicit citations lets any fresh chat or engineer get the truth immediately without re-reading raw shift logs.
+
+2. **Contradictions Caught:** Name two outdated or false claims you caught in `assessment/level-02/shift-records/` and how you verified the real truth against the codebase/simulator.  
+   - **False `speedScale <= 0.80` cap (`02_experiment_speed_cap.json` / `05_shift_beta_contradiction.md`):** Engineer M. Chen tested `1.2` (`SPEED_LIMIT_EXCEEDED`) and guessed `0.80` was the safe ceiling, whereas `packages/robot-model/index.js` (`ROBOT_MODEL.timing.maxSpeedScale = 1.0`) and `packages/simulation-engine/index.js` explicitly allow `[0.05, 1.0]`.  
+   - **Misdiagnosed Station A IK failure (`05_shift_beta_contradiction.md`) & obsolete `0.28 m` barrier (`01_shift_alpha_log.md`):** Shift Beta blamed `packages/kinematics/index.js`, which `06_raw_fault_trace.json` (`REC-06`) disproves (`dXY = 9.4 mm` inside `32 mm` `graspRadiusXY`; real cause was `GRIPPER_SLIP_FAULT`), while `MC-412` and `scenarios/public/obstacle_barrier.json` confirm the central barrier was raised from `0.28 m` to `0.42 m`.
+
+3. **Optimization Hypothesis & Result:** What bottleneck did you target from your Level 1 baseline, what change did you make, and what were the exact before/after metrics?  
+   Targeting the artificial `0.85`/`0.60` `speedScale` caps, fixed `0.14 m` hover/lift clearances, decoupled lift-then-place planning, and an unused post-release lift, I raised `TRANSIT_SPEED` and `PRECISION_SPEED` to `1.0`, added time-scored `planLiftAndPlace` across dynamic obstacle-clearing corridor heights (`buildHoverOffsets`), allowed direct swept-safe joint pick approach (`safetyMargin = 0.008 m`), and ended cleanly after `openGripper()`. Across all 6 scenarios (12/12 runs passing, `0` collisions), average `simTime` improved **+32.30%** (`6.8418 s` → `4.6317 s`), `totalJointMovement` improved **+8.90%** (`9.2999 rad` → `8.4723 rad`), `endEffectorPathLength` improved **+13.39%** (`1.9595 m` → `1.6971 m`), and `commandCount` dropped **+19.26%** (`9.50` → `7.67`).
+
+4. **Trade-Offs & Continuity:** What safety/clearance trade-off did your optimization introduce, and how well did a fresh AI chat (or reader) understand the robot state using only your Black Box output?  
+   Lowering minimum hover/lift clearance (`0.14 m` → `0.065 m`), enabling direct joint-space pick approach (guarded by `8 mm` swept safety margin), and skipping post-release retreat trades vertical standoff margin and end-of-cycle clearance for ~2.2 s faster cycle time—safe in deterministic swept-checked workcells provided no post-mission homing move assumes a prior vertical retreat. Using only `candidate/black-box/handover.md` and `store.js`, a fresh reader immediately sees verified limits, `MC-412`/`REC-06` fault root causes, debunked myths, and active vs. protected files.
