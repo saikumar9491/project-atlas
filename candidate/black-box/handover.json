@@ -1,0 +1,117 @@
+{
+  "schemaVersion": 1,
+  "project": "PROJECT ATLAS — ATLAS-6R Cell 04",
+  "generatedAt": "2026-12-11T06:00:00Z",
+  "purpose": "Persistent shift-handover Black Box separating verified source-backed facts from outdated/contradicted claims across 01_shift_alpha_log.md through 07_open_questions.md.",
+  "verifiedFacts": [
+    {
+      "id": "FACT-01",
+      "category": "physical-limits",
+      "claim": "ATLAS-6R wrist-to-TCP tool offset is dTool = 0.14 m; upper arm L2 = 0.42 m, forearm L3 = 0.38 m, shoulder height d1 = 0.32 m (max wrist reach 0.80 m).",
+      "citations": ["packages/robot-model/index.js", "01_shift_alpha_log.md"]
+    },
+    {
+      "id": "FACT-02",
+      "category": "collision-model",
+      "claim": "Energy Module EM-01 measures 0.07 x 0.07 x 0.08 m (half-height 0.04 m), and collision checking sweeps every arm link, the gripper, and the held module OBB.",
+      "citations": ["packages/collision-engine/index.js", "01_shift_alpha_log.md", "scenarios/public/baseline.json"]
+    },
+    {
+      "id": "FACT-03",
+      "category": "speed-limits",
+      "claim": "Valid speedScale range is [0.05, 1.0] (maxSpeedScale = 1.0). Commands at speedScale = 1.0 are valid and accepted; only values > 1.0 or < 0.05 trigger SPEED_LIMIT_EXCEEDED.",
+      "citations": ["packages/robot-model/index.js", "packages/simulation-engine/index.js", "REC-02"]
+    },
+    {
+      "id": "FACT-04",
+      "category": "timing",
+      "claim": "Every move command incurs a fixed 0.15 s dispatch/settle overhead (moveCommandOverhead) plus trapezoidal/triangular joint-space duration; gripper open/close takes 0.35 s.",
+      "citations": ["packages/robot-model/index.js", "packages/simulation-engine/index.js"]
+    },
+    {
+      "id": "FACT-05",
+      "category": "kinematics",
+      "claim": "solveIK defaults seedJoints to ROBOT_MODEL.homeJoints if omitted and sorts valid analytical branches by jointSpaceDistance(branch, seedJoints). Passing seedJoints = prevJoints prevents ~180 deg J4/J6 branch flips.",
+      "citations": ["packages/kinematics/index.js", "REC-03"]
+    },
+    {
+      "id": "FACT-06",
+      "category": "workcell-changes",
+      "claim": "Maintenance Change Order MC-412 upgraded the central partition to 0.42 m tall (up from 0.28 m), shifted Processing Station B +40 mm in +Y (y = 0.38 m in soak_test_fault), and enabled bounded sensor noise (maxPositionError = 0.010 m in soak_test_fault, <= 0.012 m per MC-412).",
+      "citations": ["MC-412", "04_maintenance_change_order.txt", "scenarios/public/obstacle_barrier.json", "scenarios/public/soak_test_fault.json"]
+    },
+    {
+      "id": "FACT-07",
+      "category": "grasp-and-release",
+      "claim": "closeGripper() requires downward alignment cos >= 0.94, horizontal error <= 0.032 m (32 mm), and vertical error <= 0.028 m (28 mm). openGripper() must release <= 0.045 m (45 mm) above platform/table surface or UNSAFE_DROP_HEIGHT triggers.",
+      "citations": ["packages/robot-model/index.js", "packages/simulation-engine/index.js", "01_shift_alpha_log.md"]
+    },
+    {
+      "id": "FACT-08",
+      "category": "fault-diagnosis",
+      "claim": "Station A first-attempt grasp failure in soak tests is caused by injected GRIPPER_SLIP_FAULT (graspQuality = 0.15, holdingObjectId = null), NOT IK inaccuracy. In REC-06, IK achieved dXY = 9.4 mm (well inside 32 mm graspRadiusXY), and openGripper() followed by closeGripper() succeeded cleanly.",
+      "citations": ["REC-06", "06_raw_fault_trace.json", "packages/simulation-engine/index.js", "MC-412"]
+    },
+    {
+      "id": "FACT-09",
+      "category": "controller-status",
+      "claim": "candidate/controller/missionController.js and candidate/strategies/pathPlanner.js already resolve MC-412 / REC-07 open items: dynamic obstacle routing, GRIPPER_SLIP_FAULT recovery via openGripper() + retry, and post-grasp TCP-to-object offset compensation (0.00 mm placement error).",
+      "citations": ["candidate/controller/missionController.js", "candidate/strategies/pathPlanner.js", "REC-07"]
+    }
+  ],
+  "outdatedOrContradictedClaims": [
+    {
+      "id": "DEBUNKED-01",
+      "status": "OUTDATED",
+      "claim": "Central barrier (baffle_main) top height is 0.28 m, so lifting TCP to z = 0.36 m is always sufficient to fly over central barriers.",
+      "sourceRecord": "01_shift_alpha_log.md (Shift Alpha)",
+      "whyFalse": "MC-412 replaced the 0.28 m baffle with a 0.42 m tall barrier (requiring TCP > 0.46 m just for the held box bottom to clear), obstacle_pillar_shifted has a 0.88 m tall column that cannot be flown over, and efficiency_corridor adds an overhead_duct at z = 0.68 m.",
+      "citations": ["MC-412", "04_maintenance_change_order.txt", "scenarios/public/obstacle_barrier.json", "scenarios/public/obstacle_pillar_shifted.json", "scenarios/public/efficiency_corridor.json"]
+    },
+    {
+      "id": "DEBUNKED-02",
+      "status": "FALSE / CONTRADICTED",
+      "claim": "Maximum safe speedScale is 0.80 — never exceed 0.80 or the simulator rejects commands.",
+      "sourceRecord": "02_experiment_speed_cap.json (REC-02) & 05_shift_beta_contradiction.md",
+      "whyFalse": "Engineer M. Chen only tested speedScale = 1.2 (which failed with SPEED_LIMIT_EXCEEDED) and guessed 0.80 without checking source code. Both packages/robot-model/index.js (ROBOT_MODEL.timing.maxSpeedScale = 1.0) and packages/simulation-engine/index.js explicitly allow [0.05, 1.0].",
+      "citations": ["REC-02", "05_shift_beta_contradiction.md", "packages/robot-model/index.js", "packages/simulation-engine/index.js"]
+    },
+    {
+      "id": "DEBUNKED-03",
+      "status": "FALSE / MISDIAGNOSED",
+      "claim": "Station A grasp failure was caused by IK inaccuracy or out-of-envelope reach, requiring a rewrite of packages/kinematics/index.js.",
+      "sourceRecord": "05_shift_beta_contradiction.md",
+      "whyFalse": "06_raw_fault_trace.json (REC-06) shows IK reached dXY = 9.4 mm (well within 32 mm graspRadiusXY). The real failure was transient GRIPPER_SLIP_FAULT on attempt #1, and packages/ is protected core that must not be modified.",
+      "citations": ["05_shift_beta_contradiction.md", "REC-06", "06_raw_fault_trace.json", "packages/simulation-engine/index.js"]
+    },
+    {
+      "id": "DEBUNKED-04",
+      "status": "OUTDATED",
+      "claim": "GRIPPER_SLIP_FAULT recovery is not yet implemented in candidate/controller/missionController.js.",
+      "sourceRecord": "04_maintenance_change_order.txt (MC-412) & 07_open_questions.md (REC-07)",
+      "whyFalse": "True at the time of MC-412, but now implemented via graspWithRecovery() in candidate/controller/missionController.js and verified on soak_test_fault.",
+      "citations": ["MC-412", "REC-07", "candidate/controller/missionController.js"]
+    }
+  ],
+  "workcellAndCodeMap": {
+    "protectedCore": [
+      "packages/robot-model/index.js (kinematics geometry, joint limits, speedScale [0.05, 1.0], gripper tolerances, 0.15s move overhead)",
+      "packages/kinematics/index.js (analytical spherical-wrist FK/IK sorted by seedJoints distance)",
+      "packages/collision-engine/index.js (swept link + gripper + held EM-01 OBB collision engine)",
+      "packages/simulation-engine/index.js (motion timing, fault injection, sensor noise, release height checks)"
+    ],
+    "candidateFiles": [
+      "candidate/controller/missionController.js (main ATLAS-6R mission controller)",
+      "candidate/strategies/pathPlanner.js (Lazy A* + shortcutting joint path planner)",
+      "candidate/black-box/handover.json & store.js (persistent shift handover knowledge base)",
+      "candidate/experiments/baseline_metrics.json (saved Level 1 benchmark baseline)"
+    ]
+  },
+  "nextActions": [
+    "Do NOT cap speedScale at 0.80; use speedScale up to 1.0 where collision-safe and precision-safe.",
+    "Always pass seedJoints (current joints) to solveIK to preserve branch continuity and minimize joint travel.",
+    "Reduce moveCommandCount (each move adds 0.15 s overhead) and tighten unnecessary transit heights (e.g., efficiency_corridor mid-height corridor below overhead_duct at z = 0.68 m).",
+    "Never modify packages/ or scenarios/public/; run npm run benchmark -- --compare-baseline and npm run validate -- --level 2 after changes."
+  ],
+  "customEntries": []
+}

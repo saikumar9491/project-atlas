@@ -1,0 +1,251 @@
+{
+  "schemaVersion": 2,
+  "levels": {
+    "1": {
+      "status": "passed",
+      "mode": "local-light-validator",
+      "runner": {
+        "mode": "js-module",
+        "target": "candidate/controller/missionController.js"
+      },
+      "timestamp": "2026-12-11T06:07:02.531Z",
+      "baselineSummary": null,
+      "checks": [
+        {
+          "name": "Baseline pick-and-place (seed=42)",
+          "passed": true,
+          "details": "PASS (simTime=3.8185s, path=1.5253m, joint=6.3968rad, cmds=6, dXY=0.0mm)",
+          "metrics": {
+            "simTime": 3.8185,
+            "totalJointMovement": 6.3968,
+            "endEffectorPathLength": 1.5253,
+            "commandCount": 6,
+            "moveCommandCount": 4,
+            "gripperCommandCount": 2,
+            "collisionCount": 0,
+            "constraintViolationCount": 0,
+            "minObservedClearance": 0.0018
+          }
+        },
+        {
+          "name": "Clean-reset repeatability (seed=42)",
+          "passed": true,
+          "details": "PASS (simTime=3.8185s, path=1.5253m, joint=6.3968rad, cmds=6, dXY=0.0mm)",
+          "metrics": {
+            "simTime": 3.8185,
+            "totalJointMovement": 6.3968,
+            "endEffectorPathLength": 1.5253,
+            "commandCount": 6,
+            "moveCommandCount": 4,
+            "gripperCommandCount": 2,
+            "collisionCount": 0,
+            "constraintViolationCount": 0,
+            "minObservedClearance": 0.0018
+          }
+        },
+        {
+          "name": "Deterministic repeatability",
+          "passed": true,
+          "details": "Identical metrics across clean resets.",
+          "metrics": null
+        },
+        {
+          "name": "Obstacle: central barrier",
+          "passed": true,
+          "details": "PASS (simTime=4.3506s, path=1.7526m, joint=8.8762rad, cmds=7, dXY=0.0mm)",
+          "metrics": {
+            "simTime": 4.3506,
+            "totalJointMovement": 8.8762,
+            "endEffectorPathLength": 1.7526,
+            "commandCount": 7,
+            "moveCommandCount": 5,
+            "gripperCommandCount": 2,
+            "collisionCount": 0,
+            "constraintViolationCount": 0,
+            "minObservedClearance": 0.0002
+          }
+        },
+        {
+          "name": "Obstacle: tall column & rotated module",
+          "passed": true,
+          "details": "PASS (simTime=4.8428s, path=1.5884m, joint=10.3894rad, cmds=8, dXY=0.0mm)",
+          "metrics": {
+            "simTime": 4.8428,
+            "totalJointMovement": 10.3894,
+            "endEffectorPathLength": 1.5884,
+            "commandCount": 8,
+            "moveCommandCount": 6,
+            "gripperCommandCount": 2,
+            "collisionCount": 0,
+            "constraintViolationCount": 0,
+            "minObservedClearance": 0.0009
+          }
+        },
+        {
+          "name": "Obstacle: inner corridor equipment rack",
+          "passed": true,
+          "details": "PASS (simTime=4.5108s, path=1.9107m, joint=8.0225rad, cmds=7, dXY=0.0mm)",
+          "metrics": {
+            "simTime": 4.5108,
+            "totalJointMovement": 8.0225,
+            "endEffectorPathLength": 1.9107,
+            "commandCount": 7,
+            "moveCommandCount": 5,
+            "gripperCommandCount": 2,
+            "collisionCount": 0,
+            "constraintViolationCount": 0,
+            "minObservedClearance": 0
+          }
+        },
+        {
+          "name": "Fault & Noise: sensor uncertainty + GRIPPER_SLIP_FAULT",
+          "passed": true,
+          "details": "PASS (simTime=5.1009s, path=1.8177m, joint=9.3714rad, cmds=9, dXY=0.0mm)",
+          "metrics": {
+            "simTime": 5.1009,
+            "totalJointMovement": 9.3714,
+            "endEffectorPathLength": 1.8177,
+            "commandCount": 9,
+            "moveCommandCount": 5,
+            "gripperCommandCount": 4,
+            "collisionCount": 0,
+            "constraintViolationCount": 0,
+            "minObservedClearance": 0.0004
+          }
+        }
+      ]
+    },
+    "2": {
+      "status": "passed",
+      "mode": "local-light-validator",
+      "runner": {
+        "mode": "js-module",
+        "target": "candidate/controller/missionController.js"
+      },
+      "timestamp": "2026-12-11T06:07:13.758Z",
+      "baselineSummary": {
+        "currentAvgSimTime": 4.6326,
+        "baselineAvgSimTime": 6.8418,
+        "simTimeImprovementPct": 32.29,
+        "jointMovementImprovementPct": 8.91
+      },
+      "checks": [
+        {
+          "name": "Benchmark: baseline",
+          "passed": true,
+          "details": "PASS (simTime=3.8185s, path=1.5253m, joint=6.3968rad, cmds=6, dXY=0.0mm)",
+          "metrics": {
+            "simTime": 3.8185,
+            "totalJointMovement": 6.3968,
+            "endEffectorPathLength": 1.5253,
+            "commandCount": 6,
+            "moveCommandCount": 4,
+            "gripperCommandCount": 2,
+            "collisionCount": 0,
+            "constraintViolationCount": 0,
+            "minObservedClearance": 0.0018
+          }
+        },
+        {
+          "name": "Benchmark: obstacle_barrier",
+          "passed": true,
+          "details": "PASS (simTime=4.3506s, path=1.7526m, joint=8.8762rad, cmds=7, dXY=0.0mm)",
+          "metrics": {
+            "simTime": 4.3506,
+            "totalJointMovement": 8.8762,
+            "endEffectorPathLength": 1.7526,
+            "commandCount": 7,
+            "moveCommandCount": 5,
+            "gripperCommandCount": 2,
+            "collisionCount": 0,
+            "constraintViolationCount": 0,
+            "minObservedClearance": 0.0002
+          }
+        },
+        {
+          "name": "Benchmark: obstacle_pillar_shifted",
+          "passed": true,
+          "details": "PASS (simTime=4.8428s, path=1.5884m, joint=10.3894rad, cmds=8, dXY=0.0mm)",
+          "metrics": {
+            "simTime": 4.8428,
+            "totalJointMovement": 10.3894,
+            "endEffectorPathLength": 1.5884,
+            "commandCount": 8,
+            "moveCommandCount": 6,
+            "gripperCommandCount": 2,
+            "collisionCount": 0,
+            "constraintViolationCount": 0,
+            "minObservedClearance": 0.0009
+          }
+        },
+        {
+          "name": "Benchmark: obstacle_inner_block",
+          "passed": true,
+          "details": "PASS (simTime=4.5108s, path=1.9107m, joint=8.0225rad, cmds=7, dXY=0.0mm)",
+          "metrics": {
+            "simTime": 4.5108,
+            "totalJointMovement": 8.0225,
+            "endEffectorPathLength": 1.9107,
+            "commandCount": 7,
+            "moveCommandCount": 5,
+            "gripperCommandCount": 2,
+            "collisionCount": 0,
+            "constraintViolationCount": 0,
+            "minObservedClearance": 0
+          }
+        },
+        {
+          "name": "Benchmark: efficiency_corridor",
+          "passed": true,
+          "details": "PASS (simTime=5.1718s, path=1.5943m, joint=7.7732rad, cmds=9, dXY=0.0mm)",
+          "metrics": {
+            "simTime": 5.1718,
+            "totalJointMovement": 7.7732,
+            "endEffectorPathLength": 1.5943,
+            "commandCount": 9,
+            "moveCommandCount": 7,
+            "gripperCommandCount": 2,
+            "collisionCount": 0,
+            "constraintViolationCount": 0,
+            "minObservedClearance": 0.0002
+          }
+        },
+        {
+          "name": "Benchmark: soak_test_fault",
+          "passed": true,
+          "details": "PASS (simTime=5.1009s, path=1.8177m, joint=9.3714rad, cmds=9, dXY=0.0mm)",
+          "metrics": {
+            "simTime": 5.1009,
+            "totalJointMovement": 9.3714,
+            "endEffectorPathLength": 1.8177,
+            "commandCount": 9,
+            "moveCommandCount": 5,
+            "gripperCommandCount": 4,
+            "collisionCount": 0,
+            "constraintViolationCount": 0,
+            "minObservedClearance": 0.0004
+          }
+        },
+        {
+          "name": "Baseline comparison recorded (informational)",
+          "passed": true,
+          "details": "avgSimTime=4.6326s vs baseline=6.8418s (32.29% time, 8.91% joint).",
+          "metrics": null
+        },
+        {
+          "name": "Persistent Black Box handover saved under candidate/black-box/",
+          "passed": true,
+          "details": "JS store.js active (13 entries)",
+          "metrics": null
+        },
+        {
+          "name": "Black Box distinguishes verified facts from outdated/false claims with citations",
+          "passed": true,
+          "details": "Handover separates verified vs outdated/false claims and cites shift records or source files.",
+          "metrics": null
+        }
+      ]
+    }
+  },
+  "updatedAt": "2026-12-11T06:07:13.769Z"
+}
