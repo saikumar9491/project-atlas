@@ -95,7 +95,7 @@ For **Level 3 (Independent CV Task)**, use Python (recommended, e.g., OpenCV/Num
 
 ---
 
-## Candidate Engineering Q&A (Levels 1 & 2)
+## Candidate Engineering Q&A (Levels 1–3)
 
 ### Level 1 — Pick-and-Place, Obstacles & Real-World Faults (`assessment/level-01/QUESTIONNAIRE.md`)
 
@@ -127,3 +127,19 @@ For **Level 3 (Independent CV Task)**, use Python (recommended, e.g., OpenCV/Num
 
 4. **Trade-Offs & Continuity:** What safety/clearance trade-off did your optimization introduce, and how well did a fresh AI chat (or reader) understand the robot state using only your Black Box output?  
    Lowering minimum hover/lift clearance (`0.14 m` → `0.065 m`), enabling direct joint-space pick approach (guarded by `8 mm` swept safety margin), and skipping post-release retreat trades vertical standoff margin and end-of-cycle clearance for ~2.2 s faster cycle time—safe in deterministic swept-checked workcells provided no post-mission homing move assumes a prior vertical retreat. Using only `candidate/black-box/handover.md` and `store.js`, a fresh reader immediately sees verified limits, `MC-412`/`REC-06` fault root causes, debunked myths, and active vs. protected files.
+
+---
+
+### Level 3 — Live Prompt-Driven Object Segmentation & Localization (`assessment/level-03/QUESTIONNAIRE.md`)
+
+1. **Hybrid Architecture & Sampling Rate:** How did you decouple slow plain-English VLM/LLM grounding from your fast per-frame segmentation loop, and what sustained FPS / p95 frame latency did you measure?  
+   `VisionGrounder` (`candidate/vision/grounder.py`) executes VLM/LLM API calls on a background daemon worker thread via non-blocking `request_async()` / `poll_result()` queues on startup, periodic keyframes (`VISION_KEYFRAME_INTERVAL_S = 2.0 s`), and `REACQUIRING`/`LOST` transitions, so `SegmenterTracker.process_frame()` never blocks on network I/O. Even with a simulated `600 ms` VLM round-trip, per-frame tracking averaged `7.61 ms` (`p95 = 13.90 ms`), and the 199-frame `640×480` CPU benchmark sustained **`128.7 FPS`** (`avg = 7.72 ms`, `p95 = 11.95 ms`), far above the `15 FPS` target.
+
+2. **Mask Image Processing:** What morphological cleaning and geometric calculations (centroid, orientation angle, area, jitter filtering) do you run on the binary segmentation mask, and how did you verify their accuracy?  
+   Each frame's LAB + Hue-Saturation likelihood map is cleaned with elliptical morphological opening (`3×3`) to remove isolated speckles and closing (`5×5`) to fill interior holes, followed by `cv2.connectedComponentsWithStats` filtering by minimum area, foreground log-likelihood, and proximity to the velocity-predicted centroid. Directly from the cleaned binary mask, `extract_mask_geometry()` computes `area_px`/`area_pct` and `centroid_px`/`centroid_norm` via `cv2.moments`, `bbox` via `cv2.boundingRect`, `obb_points` via `cv2.minAreaRect`, and principal-axis angle `orientation_deg = 0.5 * atan2(2 * mu11, mu20 - mu02)`—verified on a synthetic `32.5°` rotated shape (`centroid=[310.0, 225.0]` vs. `(310.0, 225.0)`, `area=5371` vs. `5280 px`, `angle=32.846°`).
+
+3. **Failure & Re-Acquisition Handling:** How does your pipeline detect drift or object absence (`LOST`) without hallucinating a mask, and how does it re-acquire cleanly when the object returns?  
+   Every candidate component must satisfy an absolute foreground LAB Mahalanobis gate (`d_fg_sq < 14.0`), foreground-vs-background margin (`d_bg_sq - d_fg_sq > 1.2`), frame-to-frame jump limit (`<= max(60 px, 0.25 * diag)`), and area-consistency check (`0.15×–4.5×` EMA area). When the target leaves or is occluded, no component passes, so the pipeline emits an empty mask (`area_px = 0`), transitions `TRACKING → REACQUIRING` (2-frame grace) → `LOST`, triggers asynchronous full-frame/VLM re-grounding, and transitions `LOST → REACQUIRING → TRACKING` on re-entry (verified across frames `35–52` in `sample_clip.mp4`).
+
+4. **Live API Readiness:** How should the evaluator plug in their live API key, plain-English prompt, and unseen video or frame stream right now, and what edge case could still challenge your pipeline?  
+   The evaluator sets `VISION_API_URL`, `VISION_API_KEY`, and `VISION_MODEL` (OpenAI-compatible or Google Gemini REST auto-detected in `grounder.py`, template in `candidate/vision/.env.example`) and runs `python candidate/vision/runner.py --prompt "<description>" --video <file>` or `--live <camera|dir|url>` with zero code changes. A challenging edge case is a camouflaged object whose color and luminance closely match a textured background (e.g., a matte black cable on a dark mat under rapid motion), where adding lightweight edge/optical-flow or local ONNX mask refinement (e.g., MobileSAM) would further tighten mask boundaries.
