@@ -16,6 +16,8 @@ import base64
 import json
 import os
 import re
+import ssl
+import sys
 import threading
 import time
 from dataclasses import dataclass, field
@@ -70,8 +72,8 @@ class GroundingResult:
 _COLOR_PROFILES = {
     "red": [((0, 90, 60), (10, 255, 255)), ((165, 90, 60), (179, 255, 255))],
     "crimson": [((0, 90, 60), (10, 255, 255)), ((165, 90, 60), (179, 255, 255))],
-    "orange": [((10, 100, 70), (24, 255, 255))],
-    "yellow": [((22, 90, 80), (36, 255, 255))],
+    "orange": [((6, 115, 65), (24, 255, 255))],
+    "yellow": [((23, 100, 80), (36, 255, 255))],
     "green": [((38, 70, 50), (85, 255, 255))],
     "teal": [((80, 70, 50), (98, 255, 255))],
     "cyan": [((82, 80, 70), (102, 255, 255))],
@@ -110,6 +112,84 @@ def _clamp_bbox_norm(bbox: Any) -> Optional[Tuple[float, float, float, float]]:
     return (x1, y1, x2, y2)
 
 
+def _skin_mask_ycrcb(frame_bgr: np.ndarray) -> np.ndarray:
+    """Detect human skin regions in YCrCb so non-person object prompts avoid locking onto faces/hands."""
+    ycrcb = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2YCrCb)
+    return cv2.inRange(ycrcb, np.array([0, 133, 77], dtype=np.uint8), np.array([255, 173, 127], dtype=np.uint8))
+
+
+def _detect_card_rectangle(frame_bgr: np.ndarray, desc_low: str) -> Optional[Tuple[float, float, float, float]]:
+    """Detect a rectangular handheld card/badge using bright-card + edge-quad cues while suppressing skin/walls."""
+    h, w = frame_bgr.shape[:2]
+    hsv = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2HSV)
+    gray = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2GRAY)
+    skin = _skin_mask_ycrcb(frame_bgr)
+
+    # Candidate map 1: bright low-saturation card body (typical PVC / paper ID card)
+    bright_card = cv2.inRange(hsv, np.array([0, 0, 150], dtype=np.uint8), np.array([179, 85, 255], dtype=np.uint8))
+    bright_card[skin > 0] = 0
+    k5 = cv2.getStructuringElement(cv2.MORPH_RECT, (5, 5))
+    bright_card = cv2.morphologyEx(bright_card, cv2.MORPH_CLOSE, k5)
+    bright_card = cv2.morphologyEx(bright_card, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (3, 3)))
+
+    # Candidate map 2: closed Canny edges
+    blur = cv2.GaussianBlur(gray, (5, 5), 0)
+    edges = cv2.Canny(blur, 50, 150)
+    edges = cv2.dilate(edges, cv2.getStructuringElement(cv2.MORPH_RECT, (3, 3)), iterations=1)
+
+    min_area = 0.006 * w * h
+    max_area = 0.20 * w * h
+    best_score = -1.0
+    best_box = None
+
+    for source_map, weight_boost in ((bright_card, 1.3), (edges, 1.0)):
+        contours, _ = cv2.findContours(source_map, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        for cnt in contours:
+            area = cv2.contourArea(cnt)
+            if area < min_area or area > max_area:
+                continue
+            peri = cv2.arcLength(cnt, True)
+            if peri < 50:
+                continue
+            approx = cv2.approxPolyDP(cnt, 0.035 * peri, True)
+            if len(approx) < 4 or len(approx) > 6:
+                continue
+
+            bx, by, bw, bh = cv2.boundingRect(cnt)
+            rect_area = max(1, bw * bh)
+            solidity = area / float(rect_area)
+            aspect = bw / float(max(1, bh))
+            if solidity < 0.72 or aspect < 0.45 or aspect > 2.2:
+                continue
+
+            # Reject regions that overlap heavily with skin (face/hand)
+            skin_frac = float(np.count_nonzero(skin[by:by + bh, bx:bx + bw])) / float(rect_area)
+            if skin_frac > 0.25:
+                continue
+
+            # ID cards have internal print/photo texture contrast (unlike a blank white wall)
+            patch = gray[by:by + bh, bx:bx + bw]
+            luma_std = float(np.std(patch))
+            mean_luma = float(np.mean(patch))
+            if luma_std < 8.0:
+                continue
+
+            nx, ny = (bx + bw * 0.5) / w, (by + bh * 0.5) / h
+            spatial = 1.0
+            if "left" in desc_low:
+                spatial *= max(0.2, 1.3 - nx)
+            if "right" in desc_low:
+                spatial *= max(0.2, 0.3 + nx)
+            score = area * solidity * weight_boost * (0.6 + mean_luma / 255.0) * min(2.0, luma_std / 20.0) * spatial
+            if len(approx) == 4:
+                score *= 1.4
+            if score > best_score:
+                best_score = score
+                best_box = (bx / w, by / h, (bx + bw) / w, (by + bh) / h)
+
+    return best_box
+
+
 def _offline_ground_frame(
     frame_bgr: np.ndarray,
     description: str,
@@ -119,7 +199,7 @@ def _offline_ground_frame(
     """
     Deterministic zero-key grounder for offline verification & CPU benchmarking.
 
-    Supports either an explicit mock VLM JSON payload OR prompt-guided color/spatial
+    Supports either an explicit mock VLM JSON payload OR prompt-guided color/shape/spatial
     salience grounding when no API key is provided.
     """
     now_ms = time.perf_counter() * 1000.0
@@ -152,23 +232,51 @@ def _offline_ground_frame(
                 mask |= cv2.inRange(hsv, np.array(lo, dtype=np.uint8), np.array(hi, dtype=np.uint8))
             break
 
-    if mask is None:
-        # Fallback for metallic/achromatic prompts (e.g., "silver wrench", "white box"):
-        # detect foreground regions that contrast strongly with border background median.
-        lab = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2LAB).astype(np.float32)
-        border = np.concatenate(
-            [lab[0, :], lab[-1, :], lab[:, 0], lab[:, -1]],
-            axis=0,
+    # If prompt asks for a card/badge/id/phone/paper without a chromatic color, try rectangle detector only
+    if mask is None and any(k in desc_low for k in ("card", "badge", "id", "passport", "phone", "paper", "note")):
+        card_box = _detect_card_rectangle(frame_bgr, desc_low)
+        if card_box is not None:
+            return GroundingResult(
+                present=True,
+                bbox_norm=card_box,
+                confidence=0.82,
+                label=description,
+                color_hint="rectangle",
+                source="offline-card-detector",
+                received_at_ms=now_ms,
+                frame_idx=frame_idx,
+            )
+        return GroundingResult(
+            present=False,
+            bbox_norm=None,
+            confidence=0.0,
+            label=description,
+            color_hint="rectangle",
+            source="offline-card-detector",
+            received_at_ms=now_ms,
+            frame_idx=frame_idx,
         )
-        bg_med = np.median(border, axis=0)
-        dist = np.linalg.norm(lab - bg_med, axis=2)
-        mask = np.where(dist > 24.0, 255, 0).astype(np.uint8)
+
+    if mask is None:
+        if any(k in desc_low for k in ("white", "silver", "bright")):
+            # Bright low-saturation foreground regions
+            mask = cv2.inRange(hsv, np.array([0, 0, 175], dtype=np.uint8), np.array([179, 75, 255], dtype=np.uint8))
+        else:
+            # Fallback for neutral/achromatic prompts: regions contrasting with border background
+            lab = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2LAB).astype(np.float32)
+            border = np.concatenate(
+                [lab[0, :], lab[-1, :], lab[:, 0], lab[:, -1]],
+                axis=0,
+            )
+            bg_med = np.median(border, axis=0)
+            dist = np.linalg.norm(lab - bg_med, axis=2)
+            mask = np.where(dist > 24.0, 255, 0).astype(np.uint8)
 
     kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
     mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, kernel)
     mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, kernel)
 
-    num_labels, _, stats, centroids = cv2.connectedComponentsWithStats(mask, connectivity=8)
+    num_labels, labels, stats, centroids = cv2.connectedComponentsWithStats(mask, connectivity=8)
     min_area = max(36, int(0.0005 * w * h))
 
     best_idx = -1
@@ -188,7 +296,11 @@ def _offline_ground_frame(
             spatial_weight *= max(0.15, 1.3 - ny)
         if "bottom" in desc_low or "lower" in desc_low:
             spatial_weight *= max(0.15, 0.3 + ny)
-        score = area * spatial_weight
+        sat_weight = 1.0
+        if matched_color is not None:
+            mean_s = float(np.mean(hsv[:, :, 1][labels == idx]))
+            sat_weight = (mean_s / 255.0) ** 2 + 0.05
+        score = area * spatial_weight * sat_weight
         if score > best_score:
             best_score = score
             best_idx = idx
@@ -320,6 +432,7 @@ class VisionGrounder:
                 result = self.ground_sync(frame_bgr, description, frame_idx)
                 result.frame_bgr = frame_bgr
             except Exception as exc:
+                print(f"[VisionGrounder ERROR] frame={frame_idx}: {exc}", file=sys.stderr)
                 result = GroundingResult(
                     present=False,
                     bbox_norm=None,
@@ -353,10 +466,10 @@ class VisionGrounder:
             "Locate the object matching this plain-English description in the image:\n"
             f'Description: "{description}"\n'
             "Respond ONLY with strict JSON matching this schema:\n"
-            '{"present": true|false, "bbox_norm": [x1, y1, x2, y2], "confidence": 0.0-1.0, "color_hint": "string_or_null"}\n'
+            '{"present": true|false, "x_min": 0.0-1.0, "y_min": 0.0-1.0, "x_max": 0.0-1.0, "y_max": 0.0-1.0, "confidence": 0.0-1.0, "color_hint": "string_or_null"}\n'
             "Rules:\n"
-            "- Coordinates must be normalized floats in [0.0, 1.0] (top-left x1,y1 to bottom-right x2,y2).\n"
-            '- If the object is absent or not clearly visible, return {"present": false, "bbox_norm": null, "confidence": 0.0, "color_hint": null}.\n'
+            "- Coordinates must be normalized floats in [0.0, 1.0]: x_min/x_max are horizontal left/right, y_min/y_max are vertical top/bottom.\n"
+            '- If the object is absent or not clearly visible, return {"present": false, "x_min": null, "y_min": null, "x_max": null, "y_max": null, "confidence": 0.0, "color_hint": null}.\n'
             "- Return tightly cropped bounds around the object itself."
         )
 
@@ -406,7 +519,10 @@ class VisionGrounder:
                 "Content-Type": "application/json",
             }
 
-        with httpx.Client(timeout=self.timeout_s) as client:
+        ca_bundle = os.environ.get("VISION_CA_BUNDLE") or os.environ.get("SSL_CERT_FILE")
+        ssl_ctx = ssl.create_default_context(cafile=ca_bundle) if ca_bundle else ssl.create_default_context()
+
+        with httpx.Client(timeout=self.timeout_s, verify=ssl_ctx) as client:
             resp = client.post(url, json=payload, headers=headers)
             resp.raise_for_status()
             raw = resp.json()
@@ -418,7 +534,13 @@ class VisionGrounder:
 
         parsed = _extract_json_block(text)
         present = bool(parsed.get("present", False))
-        bbox = _clamp_bbox_norm(parsed.get("bbox_norm")) if present else None
+        raw_box = parsed.get("bbox_norm")
+        if raw_box is None and all(k in parsed and parsed[k] is not None for k in ("x_min", "y_min", "x_max", "y_max")):
+            raw_box = [parsed["x_min"], parsed["y_min"], parsed["x_max"], parsed["y_max"]]
+        elif raw_box is None and isinstance(parsed.get("box_2d"), (list, tuple)) and len(parsed["box_2d"]) == 4:
+            ymin, xmin, ymax, xmax = parsed["box_2d"]
+            raw_box = [xmin, ymin, xmax, ymax]
+        bbox = _clamp_bbox_norm(raw_box) if present else None
         return GroundingResult(
             present=present and bbox is not None,
             bbox_norm=bbox,

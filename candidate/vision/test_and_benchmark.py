@@ -146,15 +146,15 @@ def test_async_nonblocking_with_slow_vlm() -> None:
 
 def test_end_to_end_video_and_live_stream() -> None:
     """Create sample clip with absence/occlusion, test both --video and --live frame_dir."""
-    out_dir = _HERE / "out"
-    out_dir.mkdir(parents=True, exist_ok=True)
-    sample_video = out_dir / "sample_clip.mp4"
+    live_dir = Path(tempfile.mkdtemp(prefix="atlas_l3_live_"))
+    vid_out = live_dir / "vid_out"
+    vid_out.mkdir(parents=True, exist_ok=True)
+    sample_video = live_dir / "sample_clip.mp4"
 
     prompt = "the red coffee mug near the left edge"
     w, h, fps = 640, 480, 30.0
     writer = cv2.VideoWriter(str(sample_video), cv2.VideoWriter_fourcc(*"mp4v"), fps, (w, h))
 
-    live_dir = Path(tempfile.mkdtemp(prefix="atlas_l3_live_"))
     try:
         total_frames = 90
         for i in range(total_frames):
@@ -181,17 +181,17 @@ def test_end_to_end_video_and_live_stream() -> None:
                 cv2.imwrite(str(live_dir / f"frame_{i:04d}.png"), frame)
         writer.release()
 
-        # 1. Run complete video file mode -> produces out/tracks.jsonl & out/annotated.mp4
+        # 1. Run complete video file mode -> produces tracks.jsonl & annotated.mp4
         summary_vid = run_pipeline(
             prompt=prompt,
             video_path=str(sample_video),
-            out_dir=str(out_dir),
+            out_dir=str(vid_out),
             offline=True,
             save_video=True,
             keyframe_interval_s=0.4,
         )
 
-        rows = [json.loads(line) for line in (out_dir / "tracks.jsonl").read_text(encoding="utf-8").splitlines() if line]
+        rows = [json.loads(line) for line in (vid_out / "tracks.jsonl").read_text(encoding="utf-8").splitlines() if line]
         assert len(rows) == total_frames, f"Expected {total_frames} rows, got {len(rows)}"
 
         # Check TRACKING at start, LOST with area_px=0 during absence, and recovery to TRACKING after re-entry
@@ -200,7 +200,7 @@ def test_end_to_end_video_and_live_stream() -> None:
         assert len(lost_rows) >= 10, f"Expected LOST during absence, got {[r['status'] for r in rows[35:52]]}"
         assert all(r["area_px"] == 0 for r in lost_rows), "Hallucinated non-zero mask during LOST!"
         assert rows[-1]["status"] == "TRACKING" and rows[-1]["area_px"] > 1000, f"Failed to re-acquire: {rows[-1]}"
-        assert (out_dir / "annotated.mp4").is_file() and (out_dir / "annotated.mp4").stat().st_size > 10000
+        assert (vid_out / "annotated.mp4").is_file() and (vid_out / "annotated.mp4").stat().st_size > 10000
 
         # 2. Run live frame directory mode using same core process_frame API
         live_out = live_dir / "out"

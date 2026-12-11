@@ -106,20 +106,37 @@ def _iter_live_frames(
         return
 
     # Mode C: Webcam index or OpenCV stream URL (RTSP / MJPEG)
-    cap_arg: Any = int(src) if src.isdigit() else src
-    cap = cv2.VideoCapture(cap_arg)
+    if src.isdigit():
+        cam_idx = int(src)
+        print(f"[ATLAS Vision] Opening camera {cam_idx}...", file=sys.stderr, flush=True)
+        cap = cv2.VideoCapture(cam_idx, cv2.CAP_DSHOW) if os.name == "nt" else cv2.VideoCapture(cam_idx)
+        if not cap.isOpened():
+            cap = cv2.VideoCapture(cam_idx)
+    else:
+        print(f"[ATLAS Vision] Opening live stream: {src}...", file=sys.stderr, flush=True)
+        cap = cv2.VideoCapture(src)
     if not cap.isOpened():
-        raise RuntimeError(f"Unable to open live source: {live_source}")
+        raise RuntimeError(
+            f"Unable to open live source: {live_source}. "
+            "Check that no other app (Camera/Zoom/Teams/Browser) is using the webcam and Windows camera privacy is enabled."
+        )
     fps = cap.get(cv2.CAP_PROP_FPS)
     if not fps or fps <= 1.0 or fps > 240.0:
         fps = poll_fps
     t0 = time.perf_counter()
     idx = 0
+    warmup_retries = 0
     try:
         while max_frames is None or idx < max_frames:
             ok, frame = cap.read()
             if not ok or frame is None:
+                if idx == 0 and warmup_retries < 10:
+                    warmup_retries += 1
+                    time.sleep(0.05)
+                    continue
                 break
+            if idx == 0:
+                print("[ATLAS Vision] Live feed started (press 'q' in preview window to quit).", file=sys.stderr, flush=True)
             ts_ms = (time.perf_counter() - t0) * 1000.0
             yield frame, ts_ms, fps
             idx += 1
@@ -163,6 +180,7 @@ def run_pipeline(
     )
 
     writer: Optional[cv2.VideoWriter] = None
+    preview_window_ready = False
     latencies_ms = []
     status_counts: Dict[str, int] = {"TRACKING": 0, "REACQUIRING": 0, "LOST": 0}
     total_frames = 0
@@ -207,8 +225,16 @@ def run_pipeline(
                             writer = cv2.VideoWriter(str(video_out_path), fourcc, float(src_fps), (w, h))
                         writer.write(annotated)
                     if preview:
+                        if not preview_window_ready:
+                            cv2.namedWindow("ATLAS Level 3 Vision", cv2.WINDOW_NORMAL)
+                            try:
+                                cv2.setWindowProperty("ATLAS Level 3 Vision", cv2.WND_PROP_TOPMOST, 1)
+                            except cv2.error:
+                                pass
+                            preview_window_ready = True
                         cv2.imshow("ATLAS Level 3 Vision", annotated)
-                        if cv2.waitKey(1) & 0xFF == ord("q"):
+                        wait_ms = max(1, int(round(1000.0 / max(1.0, float(src_fps))))) if video_path else 1
+                        if cv2.waitKey(wait_ms) & 0xFF == ord("q"):
                             break
     finally:
         if writer is not None:

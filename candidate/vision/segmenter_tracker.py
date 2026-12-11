@@ -275,16 +275,16 @@ class SegmenterTracker:
             + ((b_ch - self._bg_lab_mean[2]) * inv_bg2) ** 2
         )
 
-        # Must look genuinely like the foreground object (prevents background hallucinations)
-        lab_match = (d_fg_sq < 14.0) & ((d_bg_sq - d_fg_sq) > 1.2)
-
+        # Must look genuinely like the foreground object (prevents spilling onto background/room)
         if self._use_hs and self._fg_hs_hist is not None:
+            lab_match = (d_fg_sq < 6.0) | ((d_fg_sq < 14.0) & ((d_bg_sq - d_fg_sq) > 0.6))
             hsv_patch = cv2.cvtColor(patch_bgr, cv2.COLOR_BGR2HSV)
             bp = cv2.calcBackProject([hsv_patch], [0, 1], self._fg_hs_hist, [0, 180, 0, 256], 1.0)
             sat_ok = hsv_patch[:, :, 1] > 35
             hs_match = (bp > 18) & sat_ok
             raw_patch = np.where((lab_match & (bp > 8)) | (hs_match & (d_fg_sq < 18.0)), 255, 0).astype(np.uint8)
         else:
+            lab_match = (d_fg_sq < 4.5) & ((d_bg_sq - d_fg_sq) > 0.8)
             raw_patch = np.where(lab_match, 255, 0).astype(np.uint8)
 
         cleaned_patch = clean_binary_mask(raw_patch, open_k=3, close_k=5)
@@ -301,9 +301,9 @@ class SegmenterTracker:
             if area < min_area:
                 continue
 
-            # Reject abrupt anomalous area spikes (> 4.5x expected) during active tracking
+            # Reject abrupt anomalous area spikes (> 2.5x expected) during active tracking
             if strict_prior and self._ema_area_work is not None:
-                if area > 4.5 * self._ema_area_work or area < 0.15 * self._ema_area_work:
+                if area > 2.5 * self._ema_area_work or area < 0.2 * self._ema_area_work:
                     continue
 
             cx_full = rx1 + float(centroids[lbl][0])
@@ -318,7 +318,8 @@ class SegmenterTracker:
             # Score prefers high foreground likelihood, consistent area, and proximity to prediction
             comp_mask = labels == lbl
             mean_ll = float(np.mean((d_bg_sq - d_fg_sq)[comp_mask]))
-            if mean_ll < 1.5:
+            mean_fg = float(np.mean(d_fg_sq[comp_mask]))
+            if mean_ll < 0.35 and mean_fg > 4.5:
                 continue
 
             area_score = float(area)
@@ -407,8 +408,9 @@ class SegmenterTracker:
         now_wall_s = time.perf_counter()
         need_startup = self._frame_idx == 0 and self._last_vlm_result is None
         need_keyframe = (now_wall_s - self._last_vlm_req_wall_s) >= self.keyframe_interval_s
+        eff_reacq_cd = 0.05 if (self.grounder.offline and self._fg_lab_mean is None) else self.reacq_cooldown_s
         need_reacq = self._status in ("REACQUIRING", "LOST") and (
-            (now_wall_s - self._last_vlm_req_wall_s) >= self.reacq_cooldown_s
+            (now_wall_s - self._last_vlm_req_wall_s) >= eff_reacq_cd
         )
         if need_startup or need_keyframe or need_reacq:
             if self.grounder.request_async(frame, description, self._frame_idx):
